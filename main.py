@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 
 from data.documentos import DOCUMENTOS
-from src.ingest import construir_indice
+from src.ingest import cargar_documentos_externos, construir_indice
 from src.agent import AgenteClinicaVitalis
 from src.memory import SistemaMemoriaClinica
 
@@ -53,6 +53,10 @@ def ejecutar_modo_interactivo(agente: AgenteClinicaVitalis):
     print("  MODO INTERACTIVO CONTINUO - AGENTE CLINICA VITALIS   ")
     print("  (Escribe 'salir' para finalizar la sesion)           ")
     print("=======================================================")
+    print(
+        "Soy un asistente virtual, no entrego diagnósticos; "
+        "en urgencias llama al 131"
+    )
     nombre_paciente = input("Ingrese nombre del paciente: ").strip() or "Paciente"
 
     while True:
@@ -74,7 +78,7 @@ def main():
     print("  CLINICA VITALIS - AGENTE INTELIGENTE AUTONOMO (EP2)   ")
     print("========================================================")
 
-    indice = construir_indice(DOCUMENTOS)
+    indice = construir_indice(DOCUMENTOS + cargar_documentos_externos())
     memoria_sistema = SistemaMemoriaClinica()
     agente = AgenteClinicaVitalis(indice=indice, memoria=memoria_sistema)
 

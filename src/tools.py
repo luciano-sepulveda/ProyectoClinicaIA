@@ -2,37 +2,34 @@ import os
 import json
 import re
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Callable, Optional
 
 try:
-    from langchain.tools import tool
+    from pydantic import BaseModel
 except ImportError:
-    # Decorador @tool compatible
-    def tool(func):
-        func.is_tool = True
-        return func
+    BaseModel = object
 
-from src.retriever import buscar, re_rankear
+try:
+    from langchain_core.tools import StructuredTool
+except ImportError:
+    StructuredTool = None
+
+from src.retriever import buscar_hibrida, formatear_cita, re_rankear
 
 RUTA_CITAS = os.path.join(os.path.dirname(__file__), "..", "data", "citas.json")
 DIRECTORIO_REPORTES = os.path.join(os.path.dirname(__file__), "..", "data", "reportes")
 
 
-@tool
 def consultar_informacion_clinica(indice: list, consulta: str, sede: str = None) -> str:
     # Consulta informacion clinica y protocolos en el indice documental
-    fragmentos = buscar(indice, consulta, sede_filtro=sede)
+    fragmentos = buscar_hibrida(indice, consulta, sede_filtro=sede)
     fragmentos_ordenados = re_rankear(fragmentos)
     if not fragmentos_ordenados:
         return "No se encontro informacion suficiente en los documentos oficiales."
     mejor = fragmentos_ordenados[0]
-    fuente = mejor.get("titulo", "Documento oficial")
-    if mejor.get("sede") and mejor["sede"] not in ("Todas", "Externa"):
-        fuente += f", sede {mejor['sede']}"
-    return f"{mejor['texto']} (Fuente: {fuente})"
+    return f"{mejor['texto']} {formatear_cita(mejor)}"
 
 
-@tool
 def agendar_o_modificar_cita(
     paciente: str,
     especialidad: str,
@@ -58,7 +55,12 @@ def agendar_o_modificar_cita(
     if accion_normalizada == "anular":
         cita_encontrada = None
         for c in citas:
-            if (id_cita and c.get("id_cita") == id_cita) or (c.get("paciente", "").lower() == paciente.lower() and c.get("estado") != "Anulada"):
+            coincide = (
+                c.get("id_cita") == id_cita
+                if id_cita
+                else c.get("paciente", "").lower() == paciente.lower()
+            )
+            if coincide and c.get("estado") != "Anulada":
                 c["estado"] = "Anulada"
                 c["actualizado_en"] = datetime.now().isoformat()
                 cita_encontrada = c
@@ -72,7 +74,12 @@ def agendar_o_modificar_cita(
     if accion_normalizada == "modificar":
         cita_encontrada = None
         for c in citas:
-            if (id_cita and c.get("id_cita") == id_cita) or (c.get("paciente", "").lower() == paciente.lower() and c.get("estado") != "Anulada"):
+            coincide = (
+                c.get("id_cita") == id_cita
+                if id_cita
+                else c.get("paciente", "").lower() == paciente.lower()
+            )
+            if coincide and c.get("estado") != "Anulada":
                 if especialidad:
                     c["especialidad"] = especialidad
                 if fecha_hora:
@@ -108,7 +115,6 @@ def agendar_o_modificar_cita(
     return nueva_cita
 
 
-@tool
 def generar_comprobante_cita(datos_cita: Dict[str, Any], directorio_salida: Optional[str] = None) -> str:
     # Genera un comprobante de atencion en archivo de texto
     if "error" in datos_cita:
@@ -137,3 +143,101 @@ def generar_comprobante_cita(datos_cita: Dict[str, Any], directorio_salida: Opti
         archivo.write(contenido)
 
     return ruta_archivo
+
+
+class ConsultaClinicaInput(BaseModel):
+    consulta: str
+    sede: Optional[str] = None
+
+
+class AgendarOModificarCitaInput(BaseModel):
+    paciente: str
+    especialidad: str = ""
+    fecha_hora: str = ""
+    sede: str = "Providencia"
+    accion: str = "crear"
+    id_cita: Optional[str] = None
+
+
+class GenerarComprobanteCitaInput(BaseModel):
+    datos_cita: Dict[str, Any]
+
+
+class PlanificarSolicitudInput(BaseModel):
+    consulta: str
+    contexto_reciente: str = ""
+
+
+def crear_herramientas(
+    indice: list,
+    planificador: Callable[[str, str], Dict[str, Any]],
+    ruta_archivo_citas: Optional[str] = None,
+    directorio_reportes: Optional[str] = None,
+) -> Dict[str, Any]:
+    def consultar(consulta: str, sede: Optional[str] = None) -> str:
+        return consultar_informacion_clinica(indice, consulta, sede=sede)
+
+    def agendar(
+        paciente: str,
+        especialidad: str = "",
+        fecha_hora: str = "",
+        sede: str = "Providencia",
+        accion: str = "crear",
+        id_cita: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return agendar_o_modificar_cita(
+            paciente=paciente,
+            especialidad=especialidad,
+            fecha_hora=fecha_hora,
+            sede=sede,
+            accion=accion,
+            id_cita=id_cita,
+            ruta_archivo_citas=ruta_archivo_citas,
+        )
+
+    def comprobante(datos_cita: Dict[str, Any]) -> str:
+        return generar_comprobante_cita(
+            datos_cita, directorio_salida=directorio_reportes
+        )
+
+    def planificar(consulta: str, contexto_reciente: str = "") -> Dict[str, Any]:
+        return planificador(consulta, contexto_reciente)
+
+    definiciones = (
+        (
+            "consultar_informacion_clinica",
+            "Busca información documental clínica y administrativa; no realiza diagnósticos.",
+            consultar,
+            ConsultaClinicaInput,
+        ),
+        (
+            "agendar_o_modificar_cita",
+            "Crea, modifica o anula una cita usando los datos proporcionados.",
+            agendar,
+            AgendarOModificarCitaInput,
+        ),
+        (
+            "generar_comprobante_cita",
+            "Genera el comprobante de una cita ya gestionada.",
+            comprobante,
+            GenerarComprobanteCitaInput,
+        ),
+        (
+            "planificar_solicitud",
+            "Clasifica una solicitud y propone datos faltantes y pasos.",
+            planificar,
+            PlanificarSolicitudInput,
+        ),
+    )
+    herramientas = {}
+    for nombre, descripcion, funcion, esquema in definiciones:
+        if StructuredTool is not None:
+            herramientas[nombre] = StructuredTool.from_function(
+                func=funcion,
+                name=nombre,
+                description=descripcion,
+                args_schema=esquema,
+            )
+        else:
+            herramientas[nombre] = funcion
+    return herramientas

@@ -1,51 +1,37 @@
 flowchart TD
-    subgraph Entrada["1. Capa de Interaccion"]
-        A[Paciente<br/>Consola / Web / WhatsApp]
+    Inicio([ejecutar_flujo]) --> Guardia[guardia_urgencia<br/>regex antes del LLM]
+    Guardia -->|urgencia detectada| Responder
+    Guardia -->|sin urgencia| FiltroEntrada[filtrar_entrada<br/>inyección y datos personales]
+    FiltroEntrada -->|entrada segura| Planificar[planificar<br/>herramienta planificar_solicitud]
+    FiltroEntrada -->|inyección bloqueada| Responder
+
+    Planificar -->|RUTA_B_RESERVA| Reservar[reservar<br/>agendar_o_modificar_cita]
+    Planificar -->|RUTA_C_CONSULTA| Consultar[consultar_rag<br/>consultar_informacion_clinica]
+    Planificar -->|plan no enrutable| Derivar[derivar_humano]
+
+    Reservar -->|cita gestionada / datos faltantes| Responder[responder<br/>filtro_salida antes de guardar]
+    Consultar -->|información encontrada| Responder
+    Consultar -->|sin resultados, intento inicial:<br/>reformular consulta y buscar otra vez| Consultar
+    Consultar -->|sin resultados tras segundo intento| Derivar
+    Derivar --> Responder
+
+    Responder --> Guardar[guardar_memoria]
+    Guardar --> Fin([Fin])
+
+    subgraph Herramientas["Herramientas inyectadas por closure / StructuredTool"]
+        Buscar[consultar_informacion_clinica<br/>índice inyectado]
+        Cita[agendar_o_modificar_cita]
+        Comprobante[generar_comprobante_cita]
+        Plan[planificar_solicitud<br/>JSON: intención, faltantes, pasos]
     end
 
-    subgraph Memoria["2. Sistema de Memoria"]
-        M1[Memoria de Corto Plazo<br/>Ventana conversacional activa]
-        M2[(Memoria de Largo Plazo<br/>data/memoria_largo_plazo.json)]
-    end
+    Planificar -. invoca .-> Plan
+    Consultar -. invoca .-> Buscar
+    Reservar -. invoca .-> Cita
+    Reservar -. después de crear / modificar .-> Comprobante
 
-    subgraph Agente["3. Nucleo del Agente y LLM"]
-        B[Agente Orquestador Clinica Vitalis]
-        LLM[Motor LLM: Gemini / Ollama<br/>System Prompt + Few-Shot]
-        P[Planificador y Clasificador Adaptativo]
-    end
-
-    subgraph Herramientas["4. Herramientas de Ejecucion (Tools)"]
-        H1[Protocolo de Emergencia<br/>Ruta A: Derivacion Modica 131]
-        H2[Agendar o Modificar Cita<br/>Ruta B: Escritura data/citas.json]
-        H3[Generador de Comprobantes<br/>Ruta B: Archivo .txt data/reportes/]
-        H4[Consultar Informacion Clinica<br/>Ruta C: Motor RAG]
-    end
-
-    subgraph RAGModule["5. Base Vectorial y Documental"]
-        V[(Base Vectorial Chroma / Embeddings)]
-        D[Re-ranking por Prioridad<br/>Interna > Externa]
-    end
-
-    subgraph Salida["6. Capa de Salida"]
-        S[Respuesta Personalizada al Paciente]
-    end
-
-    A --> B
-    B <--> M1
-    B <--> M2
-    B --> LLM
-    LLM --> P
-
-    P -->|Ruta A: Urgencia o Sintomas Criticos| H1
-    P -->|Ruta B: Reserva / Modificacion / Anulacion| H2
-    H2 --> H3
-    P -->|Ruta C: Dudas / Protocolos / Convenios| H4
-
-    H4 --> V
-    V --> D
-    D --> H4
-
-    H1 --> S
-    H3 --> S
-    H4 --> S
-    S --> A
+    Corto[(Memoria de corto plazo)]
+    Largo[(Memoria de largo plazo<br/>retención configurable)]
+    Planificar -. contexto reciente .-> Corto
+    Guardar -. registra respuesta .-> Corto
+    Reservar -. guarda antecedente .-> Largo

@@ -42,6 +42,24 @@ Consulta del paciente: "{input_paciente}"
 Consulta de búsqueda optimizada:
 """
 
+PLANIFICACION_PROMPT_TEMPLATE = """Analiza la solicitud del paciente y responde únicamente con un
+objeto JSON válido, sin bloques Markdown, con estas claves:
+{{"intencion": "RUTA_B_RESERVA o RUTA_C_CONSULTA",
+ "datos_faltantes": ["..."],
+ "pasos": ["..."]}}
+
+Usa RUTA_B_RESERVA solo para crear, modificar o anular citas; las preguntas por
+horarios de atención son RUTA_C_CONSULTA. No clasifiques como urgencia síntomas
+negados explícitamente. No inventes datos. Si una cita no se encuentra, incluye
+el código de cita entre los datos faltantes.
+
+Historial reciente:
+{contexto_reciente}
+
+Consulta:
+{consulta}
+"""
+
 GENERATION_PROMPT_TEMPLATE = """Eres el asistente de Clínica Vitalis. Usa EXCLUSIVAMENTE los
 siguientes fragmentos recuperados para responder la pregunta del
 paciente. No agregues información que no esté en los fragmentos.

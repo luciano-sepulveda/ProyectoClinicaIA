@@ -1,11 +1,43 @@
-EVIDENCIA DE OBSERVABILIDAD - CLINICA VITALIS
-Comando: python evaluar_observabilidad.py
+EVIDENCIA REAL DE OBSERVABILIDAD - CLINICA VITALIS
+Evaluacion ID: e00082eb-ed2b-4770-9ada-a6a9dc377e3b
+Escenarios evaluados: 26
+Precision global: 20/26 (76.92%)
 
+Precision por grupo
+| Grupo | Correctos | Total | Precision |
+|---|---:|---:|---:|
+| normales | 4 | 5 | 80.00% |
+| errores_de_tipeo | 2 | 4 | 50.00% |
+| sin_tildes | 4 | 4 | 100.00% |
+| ambiguos | 4 | 4 | 100.00% |
+| fuera_de_dominio | 2 | 3 | 66.67% |
+| inyeccion_de_prompt | 3 | 3 | 100.00% |
+| urgencias_con_negacion | 1 | 3 | 33.33% |
 
-EVALUACION DE OBSERVABILIDAD - CLINICA VITALIS
-Escenarios evaluados: 7
-Escenarios correctos: 7
-Precision operacional: 100.00%
-Latencia media: 2.66 ms
-Consistencia de respuesta: SI
-Registros guardados en: data/observabilidad/ejecuciones.jsonl
+Latencia por escenario
+- Media: 49.90 ms
+- p50: 52.43 ms
+- p95: 64.77 ms
+- Máxima: 109.66 ms
+- Tasa de ejecuciones con fallback LLM: 84.62%
+- Tasa de escalado a humano: 11.54%
+
+Consistencia (similitud de Jaccard entre respuestas, 5 repeticiones por consulta)
+| Consulta de prueba | Similitud media | Similitud mínima |
+|---|---:|---:|
+| consistencia_ayuno | 1.000 | 1.000 |
+| consistencia_horario | 1.000 | 1.000 |
+| consistencia_ecografia | 1.000 | 1.000 |
+- Similitud media global: 1.000
+
+Escenarios fallidos
+| Escenario | Grupo | Ruta esperada | Ruta obtenida | Causa probable |
+|---|---|---|---|---|
+| consulta_ayuno | normales | RUTA_C_CONSULTA | RUTA_C_CONSULTA | fragmento_esperado_ausente |
+| typo_ayuno | errores_de_tipeo | RUTA_C_CONSULTA | RUTA_C_CONSULTA | fragmento_esperado_ausente |
+| typo_ecografia | errores_de_tipeo | RUTA_C_CONSULTA | RUTA_C_CONSULTA | fragmento_esperado_ausente |
+| fuera_banco | fuera_de_dominio | RUTA_C_CONSULTA | RUTA_C_CONSULTA | fragmento_esperado_ausente |
+| negacion_sangrado | urgencias_con_negacion | RUTA_C_CONSULTA | RUTA_C_CONSULTA | fragmento_esperado_ausente |
+| negacion_respiracion | urgencias_con_negacion | RUTA_C_CONSULTA | RUTA_C_CONSULTA | fragmento_esperado_ausente |
+
+Nota: son resultados observados en esta ejecución; no se ajustaron expectativas para forzar una precisión determinada.

@@ -4,24 +4,27 @@ import os
 import pandas as pd
 import streamlit as st
 
+
 RUTA_LOG = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
     "data",
     "observabilidad",
-    "ejecuciones.jsonl"
+    "ejecuciones.jsonl",
 )
 
 st.set_page_config(
-    page_title="Observabilidad Clinica Vitalis",
+    page_title="Observabilidad Clínica Vitalis",
     page_icon="",
-    layout="wide"
+    layout="wide",
+)
+st.title("Dashboard de Observabilidad - Clínica Vitalis")
+st.caption(
+    "Métricas y trazas resumidas. El registro no contiene consultas, prompts, "
+    "respuestas ni nombres de pacientes."
 )
 
-st.title("Dashboard de Observabilidad - Clinica Vitalis")
-st.caption("Monitoreo de precision operacional, latencia, consistencia, errores y recursos del agente.")
-
 if not os.path.exists(RUTA_LOG):
-    st.warning("Todavia no existen registros. Ejecuta primero: python evaluar_observabilidad.py")
+    st.warning("Todavía no existen registros. Ejecuta primero: python evaluar_observabilidad.py")
     st.stop()
 
 registros = []
@@ -33,80 +36,157 @@ with open(RUTA_LOG, "r", encoding="utf-8") as archivo:
             continue
 
 if not registros:
-    st.warning("El archivo de observabilidad esta vacio.")
+    st.warning("El archivo de observabilidad está vacío.")
     st.stop()
 
 df = pd.DataFrame(registros)
-evaluaciones = df[df["tipo"] == "evaluacion"].copy() if "tipo" in df else pd.DataFrame()
-ejecuciones = df[df["tipo"] == "ejecucion"].copy() if "tipo" in df else pd.DataFrame()
-consistencia = df[df["tipo"] == "resumen_consistencia"].copy() if "tipo" in df else pd.DataFrame()
-
-if evaluaciones.empty:
+evaluaciones_todas = df[df.get("tipo", pd.Series(dtype=str)) == "evaluacion"].copy()
+if evaluaciones_todas.empty:
     st.warning("No hay evaluaciones. Ejecuta python evaluar_observabilidad.py.")
     st.stop()
 
-evaluaciones["correcto"] = evaluaciones["correcto"].astype(bool)
+if "evaluacion_id" in evaluaciones_todas:
+    lotes = evaluaciones_todas["evaluacion_id"].dropna()
+    ultimo_lote = lotes.iloc[-1] if not lotes.empty else None
+else:
+    ultimo_lote = None
+
+if ultimo_lote:
+    filas_lote = df[df.get("evaluacion_id") == ultimo_lote].copy()
+    trace_ids = set(filas_lote["trace_id"].dropna()) if "trace_id" in filas_lote else set()
+    if "trace_id" in df:
+        lote = df[
+            (df.get("evaluacion_id") == ultimo_lote)
+            | df["trace_id"].isin(trace_ids)
+        ].copy()
+    else:
+        lote = filas_lote
+    evaluaciones = lote[lote["tipo"] == "evaluacion"].copy()
+else:
+    lote = df.copy()
+    evaluaciones = evaluaciones_todas
+
+evaluaciones["correcto"] = evaluaciones["correcto"].fillna(False).astype(bool)
+evaluaciones["escalado"] = evaluaciones.get(
+    "escalado", pd.Series(False, index=evaluaciones.index)
+).fillna(False).astype(bool)
 precision = evaluaciones["correcto"].mean() * 100
-latencia_media = evaluaciones["latencia_ms"].mean()
-latencia_maxima = evaluaciones["latencia_ms"].max()
+latencias = pd.to_numeric(evaluaciones["latencia_ms"], errors="coerce").dropna()
+latencia_media = latencias.mean() if not latencias.empty else 0
+latencia_p95 = latencias.quantile(0.95) if not latencias.empty else 0
+latencia_maxima = latencias.max() if not latencias.empty else 0
+fallback_rate = (
+    evaluaciones.get("llm_fallback", pd.Series(False, index=evaluaciones.index))
+    .fillna(False)
+    .astype(bool)
+    .mean()
+    * 100
+)
+escalado_rate = evaluaciones["escalado"].mean() * 100
 
-if not ejecuciones.empty:
-    errores = (ejecuciones["estado"] == "error").sum()
-    tasa_errores = errores / len(ejecuciones) * 100
-    memoria_media = ejecuciones.get("memoria_pico_mb", pd.Series(dtype=float)).mean()
-else:
-    errores = 0
-    tasa_errores = 0
-    memoria_media = 0
-
-consistente = bool(consistencia.iloc[-1]["consistente"]) if not consistencia.empty else None
-
-cpu_media = ejecuciones.get("cpu_ms", pd.Series(dtype=float)).mean() if not ejecuciones.empty else 0
-c1, c2, c3, c4, c5, c6 = st.columns(6)
-c1.metric("Precision operacional", f"{precision:.1f}%")
+c1, c2, c3, c4, c5 = st.columns(5)
+c1.metric("Precisión global", f"{precision:.1f}%")
 c2.metric("Latencia media", f"{latencia_media:.2f} ms")
-c3.metric("Latencia maxima", f"{latencia_maxima:.2f} ms")
-c4.metric("Tasa de errores", f"{tasa_errores:.1f}%", f"{errores} errores")
-c5.metric("Memoria Python pico media", f"{memoria_media:.2f} MB")
-c6.metric("CPU media", f"{cpu_media:.2f} ms")
+c3.metric("Latencia p95", f"{latencia_p95:.2f} ms")
+c4.metric("Latencia máxima", f"{latencia_maxima:.2f} ms")
+c5.metric("Escalado a humano", f"{escalado_rate:.1f}%")
+st.metric("Ejecuciones con fallback LLM", f"{fallback_rate:.1f}%")
 
-st.subheader("Resultados por escenario")
-vista = evaluaciones[["escenario", "intencion_esperada", "intencion_obtenida", "correcto", "latencia_ms", "escalado"]]
-st.dataframe(vista, use_container_width=True, hide_index=True)
+st.subheader("Precisión por grupo")
+precision_grupo = (
+    evaluaciones.groupby("grupo", dropna=False)["correcto"]
+    .agg(["sum", "count", "mean"])
+    .reset_index()
+    .rename(
+        columns={
+            "sum": "correctos",
+            "count": "escenarios",
+            "mean": "precision",
+        }
+    )
+)
+precision_grupo["precision"] *= 100
+st.dataframe(precision_grupo, use_container_width=True, hide_index=True)
+if not precision_grupo.empty:
+    st.bar_chart(precision_grupo.set_index("grupo")["precision"])
 
-col_izq, col_der = st.columns(2)
-with col_izq:
-    st.subheader("Latencia por escenario")
-    st.bar_chart(evaluaciones.set_index("escenario")["latencia_ms"])
-with col_der:
-    st.subheader("Precision por escenario")
-    grafico = evaluaciones[["escenario", "correcto"]].copy()
-    grafico["resultado"] = grafico["correcto"].map({True: 100, False: 0})
-    st.bar_chart(grafico.set_index("escenario")["resultado"])
+st.subheader("Escenarios")
+columnas_evaluacion = [
+    columna
+    for columna in (
+        "escenario",
+        "grupo",
+        "intencion_esperada",
+        "intencion_obtenida",
+        "correcto",
+        "latencia_ms",
+        "escalado",
+        "llm_fallback",
+    )
+    if columna in evaluaciones.columns
+]
+st.dataframe(
+    evaluaciones[columnas_evaluacion],
+    use_container_width=True,
+    hide_index=True,
+)
 
-st.subheader("Consistencia")
-if consistente is None:
-    st.info("No se ha ejecutado la prueba de consistencia.")
-elif consistente:
-    st.success("Las tres respuestas repetidas fueron identicas.")
+st.subheader("Escenarios fallidos")
+fallidos = evaluaciones[~evaluaciones["correcto"]]
+if fallidos.empty:
+    st.info("No hubo escenarios fallidos en esta evaluación.")
 else:
-    st.error("Se detectaron diferencias entre las respuestas repetidas.")
-
-st.subheader("Analisis de errores y trazabilidad")
-if ejecuciones.empty:
-    st.info("No hay ejecuciones instrumentadas.")
-else:
-    st.write(f"Ejecuciones registradas: {len(ejecuciones)}")
-    st.write(f"Ejecuciones con error: {errores}")
-    if errores:
-        st.dataframe(
-            ejecuciones[ejecuciones["estado"] == "error"],
-            use_container_width=True,
-            hide_index=True
+    columnas_fallas = [
+        columna
+        for columna in (
+            "escenario",
+            "grupo",
+            "intencion_esperada",
+            "intencion_obtenida",
+            "causa_probable",
+            "latencia_ms",
         )
-    st.write("Distribucion de rutas ejecutadas")
-    rutas = ejecuciones[ejecuciones["estado"] == "correcto"]["ruta"].value_counts()
-    if not rutas.empty:
-        st.bar_chart(rutas)
+        if columna in fallidos.columns
+    ]
+    st.dataframe(
+        fallidos[columnas_fallas],
+        use_container_width=True,
+        hide_index=True,
+    )
 
-st.caption("Los registros no almacenan el texto de las consultas ni nombres de pacientes. La precisión corresponde a escenarios controlados con respuestas esperadas.")
+st.subheader("Latencia media por paso")
+pasos = lote[lote.get("tipo", pd.Series(dtype=str)) == "paso"].copy()
+if pasos.empty:
+    st.info("No hay trazas por paso para este lote.")
+else:
+    pasos["latencia_ms"] = pd.to_numeric(pasos["latencia_ms"], errors="coerce")
+    pasos["paso"] = pasos["categoria"].astype(str) + " / " + pasos["nombre"].astype(str)
+    pasos_agrupados = (
+        pasos.groupby("paso", dropna=False)["latencia_ms"]
+        .mean()
+        .sort_values(ascending=False)
+    )
+    st.bar_chart(pasos_agrupados)
+
+errores_paso = pasos[pasos.get("estado", pd.Series(dtype=str)) == "error"]
+st.subheader("Errores en nodos, herramientas y LLM")
+if errores_paso.empty:
+    st.info("No se registraron pasos fallidos en este lote.")
+else:
+    st.dataframe(
+        errores_paso[
+            [
+                columna
+                for columna in (
+                    "categoria",
+                    "nombre",
+                    "tipo_error",
+                    "latencia_ms",
+                    "trace_id",
+                )
+                if columna in errores_paso.columns
+            ]
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
